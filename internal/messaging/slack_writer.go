@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -205,10 +206,10 @@ func buildTextAttachment(output *slackOutputEvent) slack.Attachment {
 		attachment.Text = fmt.Sprintf("```%s```", output.Text)
 	case OutputFormatMarkdown:
 		attachment.Blocks = slack.Blocks{
-			BlockSet: []slack.Block{slack.NewMarkdownBlock("", output.Text)},
+			BlockSet: []slack.Block{slack.NewMarkdownBlock("", linkPhoneNumbers(output.Text, true))},
 		}
 	default:
-		attachment.Text = output.Text
+		attachment.Text = linkPhoneNumbers(output.Text, false)
 	}
 	return attachment
 }
@@ -216,14 +217,52 @@ func buildTextAttachment(output *slackOutputEvent) slack.Attachment {
 func buildTextBlock(output *slackOutputEvent) slack.Block {
 	switch getConfig(output).OutputFormat {
 	case OutputFormatMarkdown:
-		return slack.NewMarkdownBlock("", output.Text)
+		return slack.NewMarkdownBlock("", linkPhoneNumbers(output.Text, true))
 	case OutputFormatMonospaced:
 		textObj := slack.NewTextBlockObject("mrkdwn", fmt.Sprintf("```%s```", output.Text), false, false)
 		return slack.NewSectionBlock(textObj, nil, nil)
 	default:
-		textObj := slack.NewTextBlockObject("mrkdwn", output.Text, false, false)
+		textObj := slack.NewTextBlockObject("mrkdwn", linkPhoneNumbers(output.Text, false), false, false)
 		return slack.NewSectionBlock(textObj, nil, nil)
 	}
+}
+
+var (
+	phoneCandidate = regexp.MustCompile(`0[0-9]{1,3}-[0-9]{1,4}-[0-9]{3,4}`)
+	existingMarkup = regexp.MustCompile("(?s:```.*?```)|<[^>]*>|(?:https?://|tel:)[^\\s<>]+|\\[[^]\\n]*\\]\\([^ )\\n]*\\)|`[^`\\n]*`")
+)
+
+func linkPhoneNumbers(text string, markdown bool) string {
+	var result strings.Builder
+	last := 0
+	protected := existingMarkup.FindAllStringIndex(text, -1)
+	for _, loc := range phoneCandidate.FindAllStringIndex(text, -1) {
+		start, end := loc[0], loc[1]
+		number := text[start:end]
+		digits := len(number) - 2
+		if (digits != 10 && digits != 11) || (start > 0 && strings.ContainsRune("0123456789-", rune(text[start-1]))) || (end < len(text) && strings.ContainsRune("0123456789-", rune(text[end]))) {
+			continue
+		}
+		insideMarkup := false
+		for _, span := range protected {
+			if start >= span[0] && start < span[1] {
+				insideMarkup = true
+				break
+			}
+		}
+		if insideMarkup {
+			continue
+		}
+		result.WriteString(text[last:start])
+		if markdown {
+			fmt.Fprintf(&result, "[%s](tel:%s)", number, number)
+		} else {
+			fmt.Fprintf(&result, "<tel:%s|%s>", number, number)
+		}
+		last = end
+	}
+	result.WriteString(text[last:])
+	return result.String()
 }
 
 func getReplyBroadcast(output *slackOutputEvent) bool {
