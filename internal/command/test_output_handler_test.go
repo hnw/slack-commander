@@ -1,6 +1,9 @@
 package command
 
-import "bytes"
+import (
+	"bytes"
+	"context"
+)
 
 type observedOutput struct {
 	ConversationID ConversationID
@@ -64,11 +67,11 @@ func (h *testOutputHandler) stream(c ConversationID, m MessageID) OutputStream {
 	}}
 }
 
-func (h *testOutputHandler) Stdout(c ConversationID, m MessageID) OutputStream {
+func (h *testOutputHandler) Stdout(_ context.Context, c ConversationID, m MessageID) OutputStream {
 	return h.stream(c, m)
 }
 
-func (h *testOutputHandler) Stderr(c ConversationID, m MessageID) OutputStream {
+func (h *testOutputHandler) Stderr(_ context.Context, c ConversationID, m MessageID) OutputStream {
 	return h.stream(c, m)
 }
 

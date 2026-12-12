@@ -195,6 +195,28 @@ timeout = "1h"
 TTY対応は完全な端末エミュレーションではありません。
 対応範囲と制約は [設定リファレンス](./docs/config.md#ttyの入出力) を参照してください。
 
+## OpenTelemetry トレース
+
+OTLP の送信先を環境変数で指定すると、コマンド実行と、その出力の Slack 投稿を同じトレースで確認できます。
+
+```sh
+export OTEL_SERVICE_NAME=slack-commander
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+```
+
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` を指定すると、トレース専用の送信先として優先されます。
+プロトコルの既定値は `http/protobuf` です。gRPC には `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=grpc` または `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` を指定します。
+送信先が両方とも未設定の場合や `OTEL_SDK_DISABLED=true` の場合、トレースは無効です。
+[Go の OTLP exporter](https://opentelemetry.io/docs/languages/go/exporters/) を参照してください。
+
+- `command.execute` は実行全体と、出力の受信・キュー投入を記録します。
+- `command.run` は各コマンドの実行時間と終了コード（`command.exit_code`）を記録します。
+- `slack.post_message` は Slack API への投稿時間を記録します。
+
+トレース有効時、`exec` と `compose` は `TRACEPARENT` と `TRACESTATE` を実行ごとの環境変数で渡します。
+子プロセスが同じトレースに span を追加するには、自身の計装でそれらを読み取り、親コンテキストとして使用します。
+[OpenTelemetry の環境変数によるコンテキスト伝播](https://opentelemetry.io/docs/specs/otel/context/env-carriers/) を参照してください。
+
 ## Docker
 
 公式コンテナイメージは、slack-commander本体を動かすための最小構成です。

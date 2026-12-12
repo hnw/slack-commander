@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"io"
 )
 
@@ -24,8 +25,8 @@ const (
 // CommandOutput represents the destination for command execution results.
 // The first Command calls Start and Finish for the entire chain.
 type CommandOutput interface {
-	Stdout(ConversationID, MessageID) OutputStream
-	Stderr(ConversationID, MessageID) OutputStream
+	Stdout(context.Context, ConversationID, MessageID) OutputStream
+	Stderr(context.Context, ConversationID, MessageID) OutputStream
 	Start(ConversationID, MessageID)
 	Finish(ConversationID, MessageID, int)
 	SystemError(ConversationID, MessageID, string, SystemErrorKind)

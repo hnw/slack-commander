@@ -3,11 +3,15 @@ package messaging
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/hnw/slack-commander/internal/command"
 )
@@ -70,6 +74,12 @@ func (w *slackOutputStream) SetError(isError bool) {
 func (w *slackOutputStream) Write(data []byte) (n int, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if len(data) > 0 && w.raw.span.IsRecording() {
+		w.raw.span.AddEvent("output.receive", trace.WithAttributes(
+			attribute.String("output.stream", outputStreamName(w.raw.IsStderr)),
+			attribute.Int("output.size_bytes", len(data)),
+		))
+	}
 	n, err = w.bufw.Write(data)
 	if err != nil {
 		return n, err
@@ -124,6 +134,7 @@ func (w *slackOutputStream) flushBuffered(sequence uint64) {
 }
 
 type rawWriter struct {
+	span           trace.Span
 	Ch             chan<- *slackOutputEvent
 	ReplyConfig    *ReplyConfig
 	ConversationID command.ConversationID
@@ -142,6 +153,7 @@ func newRawWriter(
 	messageID command.MessageID,
 ) *rawWriter {
 	return &rawWriter{
+		span:           trace.SpanFromContext(context.Background()),
 		Ch:             ch,
 		ReplyConfig:    cfg,
 		ConversationID: conversationID,
@@ -169,14 +181,7 @@ func (w *rawWriter) emitText(text []byte, final bool) {
 	if len(text) == 0 {
 		return
 	}
-	w.Ch <- &slackOutputEvent{
-		ReplyConfig:    w.ReplyConfig,
-		ConversationID: w.ConversationID,
-		MessageID:      w.MessageID,
-		Text:           string(text),
-		IsErrOut:       w.IsErrOut,
-		IsStderr:       w.IsStderr,
-	}
+	w.emitOutput(string(text), nil)
 }
 
 func (w *rawWriter) emitImage(sixelData []byte) {
@@ -185,11 +190,24 @@ func (w *rawWriter) emitImage(sixelData []byte) {
 		fmt.Fprintf(os.Stderr, "[WARN] sixel to PNG conversion failed: %v\n", err)
 		return
 	}
+	w.emitOutput("", pngBytes)
+}
+
+func (w *rawWriter) emitOutput(text string, image []byte) {
+	if w.span.IsRecording() {
+		w.span.AddEvent("output.flush", trace.WithAttributes(
+			attribute.String("output.stream", outputStreamName(w.IsStderr)),
+			attribute.Int("output.size_bytes", len(text)+len(image)),
+			attribute.Bool("output.error", w.IsErrOut),
+		))
+	}
 	w.Ch <- &slackOutputEvent{
+		traceContext:   w.span.SpanContext(),
 		ReplyConfig:    w.ReplyConfig,
 		ConversationID: w.ConversationID,
 		MessageID:      w.MessageID,
-		ImageData:      pngBytes,
+		Text:           text,
+		ImageData:      image,
 		IsErrOut:       w.IsErrOut,
 		IsStderr:       w.IsStderr,
 	}
@@ -199,6 +217,13 @@ func (w *rawWriter) Write(data []byte) (n int, err error) {
 	w.buf = append(w.buf, data...)
 	w.processBuffer(false)
 	return len(data), nil
+}
+
+func outputStreamName(isStderr bool) string {
+	if isStderr {
+		return "stderr"
+	}
+	return "stdout"
 }
 
 func (w *rawWriter) processBuffer(final bool) {

@@ -32,12 +32,12 @@ type recordingOutputHandler struct {
 	stdout, stderr recordingOutputStream
 }
 
-func (h *recordingOutputHandler) Stdout(c ConversationID, m MessageID) OutputStream {
+func (h *recordingOutputHandler) Stdout(_ context.Context, c ConversationID, m MessageID) OutputStream {
 	h.calls = append(h.calls, recordedOutputCall{method: "stdout", conversation: c, message: m})
 	return &h.stdout
 }
 
-func (h *recordingOutputHandler) Stderr(c ConversationID, m MessageID) OutputStream {
+func (h *recordingOutputHandler) Stderr(_ context.Context, c ConversationID, m MessageID) OutputStream {
 	h.calls = append(h.calls, recordedOutputCall{method: "stderr", conversation: c, message: m})
 	return &h.stderr
 }

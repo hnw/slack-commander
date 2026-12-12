@@ -43,7 +43,7 @@ func TestSlackOutputDrainsConcurrentProducersAfterCancellation(t *testing.T) {
 			c := command.ConversationID{ChannelID: "C", RootTimestamp: "1"}
 			m := command.MessageID{ChannelID: "C", Timestamp: "1"}
 			runtimeCommand.Start(c, m)
-			stream := runtimeCommand.Stdout(c, m)
+			stream := runtimeCommand.Stdout(ctx, c, m)
 			_, _ = io.WriteString(stream, "buffered output")
 			if err := stream.Flush(); err != nil {
 				t.Error(err)

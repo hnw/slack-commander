@@ -1,6 +1,12 @@
 package command
 
-import "strings"
+import (
+	"context"
+	"strings"
+
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+)
 
 const (
 	slackChannelIDEnvironment = "SLACK_CHANNEL_ID"
@@ -37,6 +43,19 @@ func mergeEnvironment(base, overrides []string) []string {
 		}
 	}
 	return append(merged, overrides...)
+}
+
+func setTraceEnvironment(ctx context.Context, command Cmd) {
+	setter, ok := command.(environmentSetter)
+	if !ok || !trace.SpanContextFromContext(ctx).IsValid() {
+		return
+	}
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	setter.SetEnv([]string{
+		"TRACEPARENT=" + carrier.Get("traceparent"),
+		"TRACESTATE=" + carrier.Get("tracestate"),
+	})
 }
 
 func environmentKey(value string) string {

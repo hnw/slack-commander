@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/propagation"
 )
 
 func TestComposeRunTransfersStreamsAndExitCode(t *testing.T) {
@@ -33,6 +35,7 @@ func TestComposeRunTransfersStreamsAndExitCode(t *testing.T) {
 		wantCode int
 		wantOut  string
 		wantErr  string
+		traceEnv bool
 	}{
 		{
 			name:     "success",
@@ -48,9 +51,22 @@ func TestComposeRunTransfersStreamsAndExitCode(t *testing.T) {
 			wantOut:  "out",
 		},
 		{name: "multiline wildcard", command: "app echo * *", wildcard: []string{"foo", "bar\nbody\n"}, wantOut: "foo bar\nbody\n foo bar\nbody\n\n"},
+		{
+			name:     "W3C Trace Context",
+			command:  `app /bin/sh -c 'printf "%s\n%s\n" "$TRACEPARENT" "$TRACESTATE"'`,
+			wantOut:  "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\nvendor=opaque\n",
+			traceEnv: true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			command := NewComposeRunner(RunnerConfig{RawRunnerConfig: RawRunnerConfig{Command: tt.command}}, dir).CommandContext(ctx, tt.wildcard, tt.wildcard != nil)
+			if tt.traceEnv {
+				traceCtx := propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{
+					"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+					"tracestate":  "vendor=opaque",
+				})
+				setTraceEnvironment(traceCtx, command)
+			}
 			var stdout, stderr bytes.Buffer
 			command.SetStdout(&stdout)
 			command.SetStderr(&stderr)

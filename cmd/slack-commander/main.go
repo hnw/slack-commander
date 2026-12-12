@@ -90,6 +90,7 @@ func run(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	defer startTracing(ctx, logger)()
 
 	// チャンネルの容量を大きめに取る。本来cfg.NumWorkersで問題ないはずだが、
 	// ack返せない問題への暫定対処。

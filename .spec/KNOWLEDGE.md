@@ -18,6 +18,7 @@
 - timeoutは各Commandのcontextと表示をExecutorで管理する。専用のWithTimeoutCauseにより、親contextのcancel/deadlineや通常の143終了とCommand自身のtimeoutを区別する。Runnerは終了コードだけを返す。
 - stdin_idle_timeoutはprocess timeoutと独立したEOFの安全弁で、0は無効とする。interactive stdinはexec/composeで使い、HTTPには適用しない。durationの指定規則は[duration settings](../docs/decisions/2026-10-04-duration-settings.md)を参照する。
 - CommandOutputは出力の抽象境界で、pubsubのSlackOutputが非公開queueと単一writerを所有する。各Commandの表示設定・flush intervalを適用し、最後のFlushと全producerの終了後にqueueを閉じる。parse errorはStart/Finishを発行せずsystem出力として送る。
+- stderr の色には、出力断片を Slack のキューに投入した時点のエラー判定を使う。終了コードの取得前に送出した断片は、後からコマンドが異常終了しても灰色になる。
 
 ## 既知の境界上の課題
 

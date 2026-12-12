@@ -17,7 +17,7 @@ func TestSlackCommandOutputStreamsAndLifecycle(t *testing.T) {
 	c := command.ConversationID{ChannelID: "C", RootTimestamp: "1"}
 	m := command.MessageID{ChannelID: "C", Timestamp: "2"}
 	handler.Start(c, m)
-	stdout, stderr := handler.Stdout(c, m), handler.Stderr(c, m)
+	stdout, stderr := handler.Stdout(t.Context(), c, m), handler.Stderr(t.Context(), c, m)
 	_, _ = stdout.Write([]byte("out"))
 	_, _ = stderr.Write([]byte("err"))
 	if len(queue) != 1 {

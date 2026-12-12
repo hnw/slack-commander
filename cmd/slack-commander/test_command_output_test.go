@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/hnw/slack-commander/internal/command"
@@ -34,11 +35,11 @@ func (s *testCommandStream) Write(data []byte) (int, error) {
 func (*testCommandStream) Flush() error  { return nil }
 func (*testCommandStream) SetError(bool) {}
 
-func (o *testCommandOutput) Stdout(c command.ConversationID, m command.MessageID) command.OutputStream {
+func (o *testCommandOutput) Stdout(_ context.Context, c command.ConversationID, m command.MessageID) command.OutputStream {
 	return o.stream(c, m, false)
 }
 
-func (o *testCommandOutput) Stderr(c command.ConversationID, m command.MessageID) command.OutputStream {
+func (o *testCommandOutput) Stderr(_ context.Context, c command.ConversationID, m command.MessageID) command.OutputStream {
 	return o.stream(c, m, true)
 }
 

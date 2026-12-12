@@ -8,6 +8,11 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // CommandInput はPubSubからの情報をExecutorに引き渡す構造体
@@ -56,7 +61,12 @@ func (e *Executor) Execute(
 	if input.ParseErr != nil || len(input.Commands) == 0 || input.Commands[0].Command == nil {
 		return
 	}
-	_ = executeCommands(ctx, input.Commands, input, lifecycle)
+	ctx, span := otel.Tracer("slack-commander").Start(ctx, "command.execute",
+		trace.WithAttributes(attribute.String("command.keyword", input.Commands[0].Command.matcher.config.Keyword)))
+	defer span.End()
+	if executeCommands(ctx, input.Commands, input, lifecycle) != 0 {
+		span.SetStatus(codes.Error, "")
+	}
 }
 
 func executeCommands(
@@ -120,10 +130,13 @@ func runMatchedCommand(
 	}
 	defer cancel()
 
-	execCmd := command.runner.CommandContext(cmdCtx, resolved.Wildcard, resolved.HasWildcard)
+	runCtx, runSpan := otel.Tracer("slack-commander").Start(cmdCtx, "command.run",
+		trace.WithAttributes(attribute.String("command.keyword", command.matcher.config.Keyword)))
+	execCmd := command.runner.CommandContext(runCtx, resolved.Wildcard, resolved.HasWildcard)
 	setSlackContextEnvironment(execCmd, input.ConversationID)
-	stdout := command.output.Stdout(input.ConversationID, input.MessageID)
-	stderr := command.output.Stderr(input.ConversationID, input.MessageID)
+	setTraceEnvironment(runCtx, execCmd)
+	stdout := command.output.Stdout(ctx, input.ConversationID, input.MessageID)
+	stderr := command.output.Stderr(ctx, input.ConversationID, input.MessageID)
 	if command.config.TTY {
 		terminal := newTTYOutputNormalizer(stdout)
 		if cmd, ok := execCmd.(interface{ SetTTY() }); ok {
@@ -140,6 +153,7 @@ func runMatchedCommand(
 			implicitStdinReplyCommand(command),
 			"\r",
 		)
+		endRunSpan(runSpan, ret)
 		cancel()
 		_ = terminal.Flush()
 		if errors.Is(context.Cause(cmdCtx), errCommandTimeout) {
@@ -152,6 +166,7 @@ func runMatchedCommand(
 	execCmd.SetStdout(stdout)
 	execCmd.SetStderr(stderr)
 	ret := runWithLifecycleInput(execCmd, command.config.StdinIdleTimeout, stdinText, input.ConversationID, lifecycle, implicitStdinReplyCommand(command))
+	endRunSpan(runSpan, ret)
 	cancel()
 	_ = stdout.Flush()
 	stderr.SetError(ret != 0)
@@ -163,6 +178,14 @@ func runMatchedCommand(
 	}
 
 	return ret
+}
+
+func endRunSpan(span trace.Span, code int) {
+	span.SetAttributes(attribute.Int("command.exit_code", code))
+	if code != 0 {
+		span.SetStatus(codes.Error, "")
+	}
+	span.End()
 }
 
 func runWithLifecycleInput(

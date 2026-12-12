@@ -10,6 +10,10 @@ import (
 
 	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/socketmode"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func slackWriter(ctx context.Context, smc *socketmode.Client, outputQueue <-chan *slackOutputEvent) {
@@ -93,8 +97,7 @@ func postMessage(smc *socketmode.Client, output *slackOutputEvent) error {
 	attachment := buildTextAttachment(output)
 	msgOptParams := slack.MsgOptionPostMessageParameters(params)
 	msgOptAttachment := slack.MsgOptionAttachments(attachment)
-	ch := getOutputChannel(output)
-	if _, _, err := smc.PostMessage(ch, msgOptParams, msgOptAttachment); err != nil {
+	if err := sendSlackMessage(smc, output, attachment.Color, msgOptParams, msgOptAttachment); err != nil {
 		smc.Debugf("[ERROR] %s\n", err)
 		return err
 	}
@@ -131,11 +134,25 @@ func postMessageWithImageBlock(
 		msgOpts = append(msgOpts, slack.MsgOptionText(output.Text, false))
 	}
 
-	ch := getOutputChannel(output)
-	if _, _, err := smc.PostMessage(ch, msgOpts...); err != nil {
-		return err
+	return sendSlackMessage(smc, output, "", msgOpts...)
+}
+
+func sendSlackMessage(smc *socketmode.Client, output *slackOutputEvent, color string, options ...slack.MsgOption) error {
+	ctx := context.Background()
+	if output.traceContext.IsValid() {
+		ctx = trace.ContextWithSpanContext(ctx, output.traceContext)
+		var span trace.Span
+		ctx, span = otel.Tracer("slack-commander").Start(ctx, "slack.post_message", trace.WithSpanKind(trace.SpanKindClient))
+		defer span.End()
+		if color != "" {
+			span.SetAttributes(attribute.String("slack.attachment.color", color))
+		}
 	}
-	return nil
+	_, _, err := smc.PostMessageContext(ctx, getOutputChannel(output), options...)
+	if err != nil {
+		trace.SpanFromContext(ctx).SetStatus(codes.Error, "")
+	}
+	return err
 }
 
 func uploadImage(smc *socketmode.Client, output *slackOutputEvent) error {

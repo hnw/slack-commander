@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestRuntimeReplyTreeHasCommandSpecificOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputs := messaging.NewSlackOutput(10)
-	posts := captureSlackOutput(t, outputs)
+	posts, _ := captureSlackOutput(t, outputs)
 	commands := buildCommandSet(cfg.commandConfigs, newRunnerFactory(), outputs.NewCommandOutput)
 	var accepted *command.CommandInput
 	dispatcher := newMainTestDispatcher(context.Background(), nil, nil, func(input *command.CommandInput) bool { accepted = input; return true })
@@ -67,7 +68,7 @@ func TestImplicitStdinReplyGetsOutputAtConstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputs := messaging.NewSlackOutput(1)
-	posts := captureSlackOutput(t, outputs)
+	posts, _ := captureSlackOutput(t, outputs)
 	constructed := 0
 	var outputConfigs []messaging.ReplyConfig
 	var intervals []time.Duration
@@ -106,7 +107,7 @@ func TestImplicitStdinReplyGetsOutputAtConstruction(t *testing.T) {
 	}
 }
 
-func captureSlackOutput(t *testing.T, output *messaging.SlackOutput) <-chan url.Values {
+func captureSlackOutput(t *testing.T, output *messaging.SlackOutput) (<-chan url.Values, func()) {
 	t.Helper()
 	posts := make(chan url.Values, 10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,8 +122,9 @@ func captureSlackOutput(t *testing.T, output *messaging.SlackOutput) <-chan url.
 	smc := socketmode.New(slack.New("token", slack.OptionAPIURL(server.URL+"/")))
 	done := make(chan struct{})
 	go func() { output.Run(context.Background(), smc); close(done) }()
-	t.Cleanup(func() { output.Close(); <-done; server.Close() })
-	return posts
+	closeOutput := sync.OnceFunc(func() { output.Close(); <-done; server.Close() })
+	t.Cleanup(closeOutput)
+	return posts, closeOutput
 }
 
 func receiveSlackPost(t *testing.T, posts <-chan url.Values) url.Values {

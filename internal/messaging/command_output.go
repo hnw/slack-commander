@@ -1,13 +1,17 @@
 package messaging
 
 import (
+	"context"
 	"io"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/hnw/slack-commander/internal/command"
 )
 
 type slackOutputEvent struct {
+	traceContext   trace.SpanContext
 	ReplyConfig    *ReplyConfig
 	ConversationID command.ConversationID
 	MessageID      command.MessageID
@@ -29,12 +33,16 @@ type slackCommandOutput struct {
 
 var _ command.CommandOutput = (*slackCommandOutput)(nil)
 
-func (h *slackCommandOutput) Stdout(c command.ConversationID, m command.MessageID) command.OutputStream {
-	return newStdWriter(h.queue, h.replyConfig, c, m, h.flushInterval)
+func (h *slackCommandOutput) Stdout(ctx context.Context, c command.ConversationID, m command.MessageID) command.OutputStream {
+	stream := newStdWriter(h.queue, h.replyConfig, c, m, h.flushInterval)
+	stream.raw.span = trace.SpanFromContext(ctx)
+	return stream
 }
 
-func (h *slackCommandOutput) Stderr(c command.ConversationID, m command.MessageID) command.OutputStream {
-	return newErrWriter(h.queue, h.replyConfig, c, m, h.flushInterval)
+func (h *slackCommandOutput) Stderr(ctx context.Context, c command.ConversationID, m command.MessageID) command.OutputStream {
+	stream := newErrWriter(h.queue, h.replyConfig, c, m, h.flushInterval)
+	stream.raw.span = trace.SpanFromContext(ctx)
+	return stream
 }
 
 func (h *slackCommandOutput) Start(c command.ConversationID, m command.MessageID) {
