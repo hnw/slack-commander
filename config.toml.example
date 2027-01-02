@@ -10,3 +10,12 @@ command = 'date'
 [[commands]]
 keyword = 'echo *'
 command = '/bin/echo *'
+
+# stdin 専用。指定チャンネルから実行中の全対象プロセスへ入力が届きます。
+# allowed_user_ids で起動者と転送元 Bot に絞り、先頭の許可リストにも両 ID を含めてください。
+# [[commands]]
+# keyword = 'transfer *'
+# command = 'moneyops transfer *'
+# interaction = 'stdin'
+# allowed_user_ids = ['U0123456789', 'B0123456789']
+# stdin_channels = ['C9876543210', 'C9876543211']

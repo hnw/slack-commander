@@ -6,14 +6,82 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/hnw/slack-commander/internal/command"
 	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
 	"github.com/slack-go/slack/socketmode"
 )
+
+func TestChannelStdinBroadcast(t *testing.T) {
+	notices := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := r.FormValue("text")
+		if r.FormValue("channel") != "Crun" || !strings.Contains(body, "/archives/Cmail/p123456") ||
+			strings.Contains(body, "secret") || r.FormValue("unfurl_links") != "false" {
+			t.Errorf("unexpected notice: %v", r.Form)
+		}
+		notices <- r.FormValue("thread_ts")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer server.Close()
+	client := socketmode.New(slack.New("test", slack.OptionAPIURL(server.URL+"/")))
+	store := &command.StdinStore{}
+	router := command.NewConversationRouter(store, nil, nil, nil, 0)
+	cfg := Config{ListenerConfigs: []ListenerConfig{{
+		CommandIndex: 1, IsReply: true, StdinChannels: []string{"Cmail"},
+		RawListenerConfig: RawListenerConfig{AllowedUserIDs: []string{"Bmail"}, AllowedChannelIDs: []string{"Crun"}},
+	}}}
+	event := &slackevents.MessageEvent{Channel: "Cmail", BotID: "Bmail", Text: "secret &amp; ‘x’", TimeStamp: "123.456"}
+	send := func() { onMessageEvent(context.Background(), client, event, cfg, router) }
+	send()
+	var readers []*os.File
+	for _, ts := range []string{"1", "2"} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = reader.Close() }()
+		readers = append(readers, reader)
+		endpoint := command.NewInteractiveStdin(writer, "", func(err error) { t.Error(err) })
+		defer endpoint.Close()
+		lifecycle := store.Lifecycle(command.ConversationID{ChannelID: "Crun", RootTimestamp: ts})
+		output := NewSlackOutput(1).NewCommandOutput(ReplyConfig{}, 0)
+		matcher := command.NewMatcher(command.MatcherConfig{RawMatcherConfig: command.RawMatcherConfig{Keyword: "*"}})
+		lifecycle.StdinReady(endpoint, command.NewCommand(command.CommandConfig{Index: 1}, matcher, nil, nil, output))
+	}
+	event.BotID, event.Text = "Bother", "unauthorized"
+	send()
+	event.BotID, event.Text = "Bmail", "secret &amp; ‘x’"
+	send()
+	want := event.Text + "\n"
+	for _, reader := range readers {
+		if err := reader.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(reader, got); err != nil || string(got) != want {
+			t.Fatalf("stdin = %q, err = %v", got, err)
+		}
+	}
+	pending := map[string]bool{"1": true, "2": true}
+	for len(pending) > 0 {
+		select {
+		case ts := <-notices:
+			if !pending[ts] {
+				t.Fatalf("unexpected thread %s", ts)
+			}
+			delete(pending, ts)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing notices: %v", pending)
+		}
+	}
+}
 
 func newSlackTestDispatcher(enqueue func(*command.CommandInput) bool) *command.CommandDispatcher {
 	return command.NewCommandDispatcher(context.Background(), command.NewExecutor(), &command.StdinStore{}, &command.ConversationLocks{}, enqueue)

@@ -29,8 +29,9 @@ type RawListenerConfig struct {
 
 // ListenerConfig は解決済みListener設定にruntime routing metadataを加える。
 type ListenerConfig struct {
-	CommandIndex int  `toml:"-"`
-	IsReply      bool `toml:"-"`
+	StdinChannels []string `toml:"-"`
+	CommandIndex  int      `toml:"-"`
+	IsReply       bool     `toml:"-"`
 	RawListenerConfig
 }
 
