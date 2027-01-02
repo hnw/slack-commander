@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/slack-go/slack"
@@ -21,6 +22,7 @@ import (
 var (
 	userID          string // bot自身のuser ID（注：bot IDではない）
 	ownBotID        string
+	workspaceURL    string
 	reMentionTarget = regexp.MustCompile(`<@[^>]+>`)
 	reSlackURL      = regexp.MustCompile(`<([^@!|>\s][^|>]*)(?:\|([^>]*))?>`)
 )
@@ -127,6 +129,7 @@ func identifyOwnBot(ctx context.Context, smc *socketmode.Client) error {
 		return fmt.Errorf("slack listener auth.test: UserID and BotID are required")
 	}
 	userID, ownBotID = authTest.UserID, authTest.BotID
+	workspaceURL = strings.TrimRight(authTest.URL, "/")
 	return nil
 }
 
@@ -287,7 +290,21 @@ func onMessageEvent(
 		return
 	}
 	senderID := senderIDForEvent(ev.User, ev.BotID)
-	input := NewSlackInput(ev, extractMessageText(ev))
+	text := extractMessageText(ev)
+	input := NewSlackInput(ev, text)
+	var indexes []int
+	for _, listener := range cfg.ListenerConfigs {
+		if slices.Contains(listener.StdinChannels, ev.Channel) && isAllowedID(listener.AllowedUserIDs, senderID) {
+			indexes = append(indexes, listener.CommandIndex)
+		}
+	}
+	if router != nil && len(indexes) > 0 {
+		targets := router.ForwardChannelInput(input.ConversationID, indexes, text)
+		if len(targets) > 0 {
+			link := fmt.Sprintf("%s/archives/%s/p%s", workspaceURL, ev.Channel, strings.ReplaceAll(ev.TimeStamp, ".", ""))
+			go notifyChannelInput(ctx, smc, targets, link)
+		}
+	}
 	isReply := input.MessageID.Timestamp != input.ConversationID.RootTimestamp
 	input.AllowedCommandIndexes = filterCommandIndexes(cfg.ListenerConfigs, senderID, ev.Channel, isReminderMessage(ev.User, messageEventText(ev)), isReply)
 	if len(input.AllowedCommandIndexes) == 0 || input.Text == "" {
@@ -309,7 +326,20 @@ func onMessageEvent(
 		smc.Debugf("[WARN] command queue is full; dropping message event command")
 		return
 	}
-	smc.Debugf("[DEBUG]: command = '%s'", input.Text)
+	smc.Debugf("[DEBUG] message channel=%s ts=%s", ev.Channel, ev.TimeStamp)
+}
+
+func notifyChannelInput(ctx context.Context, smc *socketmode.Client, targets []command.ConversationID, link string) {
+	notice := fmt.Sprintf("<%s|元の投稿>を標準入力に転送しました。", link)
+	for _, target := range targets {
+		postCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, _, err := smc.PostMessageContext(postCtx, target.ChannelID, slack.MsgOptionTS(target.RootTimestamp),
+			slack.MsgOptionText(notice, false), slack.MsgOptionDisableLinkUnfurl(), slack.MsgOptionDisableMediaUnfurl())
+		cancel()
+		if err != nil {
+			log.Printf("[WARN] stdin notification thread=%s: %v", target.RootTimestamp, err)
+		}
+	}
 }
 
 func onAppMentionEvent(

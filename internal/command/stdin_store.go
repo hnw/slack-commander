@@ -1,6 +1,10 @@
 package command
 
-import "sync"
+import (
+	"log"
+	"slices"
+	"sync"
+)
 
 // StdinLifecycle はstdin endpointの利用開始と終了をStoreへ通知する。
 type StdinLifecycle interface {
@@ -17,6 +21,33 @@ type StdinStore struct {
 type stdinEntry struct {
 	endpoint             *InteractiveStdin
 	implicitReplyCommand *Command
+}
+
+func (r *ConversationRouter) ForwardChannelInput(source ConversationID, indexes []int, text string) []ConversationID {
+	s := r.stdinStore
+	if s == nil || len(indexes) == 0 || text == "" {
+		return nil
+	}
+	// register は endpoint → store の順でロックするため、TrySend の前に store を解放する。
+	targets := make(map[ConversationID]*InteractiveStdin)
+	s.mu.Lock()
+	for id, entry := range s.inputs {
+		reply := entry.implicitReplyCommand
+		if id != source && reply != nil && slices.Contains(indexes, reply.config.Index) {
+			targets[id] = entry.endpoint
+		}
+	}
+	s.mu.Unlock()
+
+	var accepted []ConversationID
+	for id, endpoint := range targets {
+		if err := endpoint.TrySend(text); err != nil {
+			log.Printf("[WARN] channel stdin thread=%s: %v", id.RootTimestamp, err)
+			continue
+		}
+		accepted = append(accepted, id)
+	}
+	return accepted
 }
 
 // Lifecycle はconversationに紐づくendpoint lifecycleを返す。

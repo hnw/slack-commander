@@ -56,6 +56,7 @@ type RawCommandConfig struct {
 	messaging.ReplyConfig
 	messaging.RawListenerConfig
 	Interaction         string    `toml:"interaction"`
+	StdinChannels       []string  `toml:"stdin_channels"`
 	OutputFlushInterval *Duration `toml:"output_flush_interval"`
 	Replies             []*RawCommandConfig
 }
@@ -168,6 +169,9 @@ func resolveCommandConfig(raw *RawCommandConfig, inheritedReplyConfig messaging.
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", target, err)
 	}
+	if raw.StdinChannels != nil && interaction != command.InteractionStdin {
+		return nil, fmt.Errorf("%s: stdin_channels requires interaction = \"stdin\"", target)
+	}
 	matcherConfig := command.MatcherConfig{RawMatcherConfig: raw.RawMatcherConfig}
 	runnerConfig := command.RunnerConfig{RawRunnerConfig: raw.RawRunnerConfig}
 	if _, err := normalizeRunner(&runnerConfig); err != nil {
@@ -211,6 +215,9 @@ func resolveReplyCommandConfig(parent *resolvedCommandConfig, raw *RawCommandCon
 	target := fmt.Sprintf("reply keyword '%s'", raw.Keyword)
 	if strings.TrimSpace(raw.Keyword) == "" {
 		target = fmt.Sprintf("reply #%d of command keyword '%s'", replyNumber, parent.Keyword)
+	}
+	if raw.StdinChannels != nil {
+		return nil, fmt.Errorf("%s: stdin_channels is not allowed on reply commands", target)
 	}
 	if raw.Interaction != "" {
 		return nil, fmt.Errorf("%s: interaction is not allowed on reply commands", target)
@@ -370,7 +377,7 @@ func assignCommandIndexes(raw *RawCommandConfig, resolved *resolvedCommandConfig
 			replyACL = resolvedReplyACLs[i]
 		}
 		reply.Index = next
-		*flat = append(*flat, messaging.ListenerConfig{CommandIndex: next, IsReply: true, RawListenerConfig: replyACL})
+		*flat = append(*flat, messaging.ListenerConfig{CommandIndex: next, IsReply: true, RawListenerConfig: replyACL, StdinChannels: raw.StdinChannels})
 		next++
 	}
 	return next, nil
